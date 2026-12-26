@@ -456,6 +456,11 @@ pub struct HudFacts {
     pub cursor_hint_text: String,
     /// A weapon hint's weapon name (raw, localized when drawn), shown after the text.
     pub cursor_hint_extra: String,
+    /// A weapon hint's icon (`hudIcon`) and its ratio (0 square, 1 2:1, 2 4:1), empty without one; `None` for the
+    /// other hints.
+    pub cursor_hint_weapon_icon: Option<(String, i32)>,
+    /// The icon last drawn with the hint, for the run report.
+    pub cursor_hint_icon_drawn: String,
     /// The hint line as last drawn, empty while no hint shows, for the run report.
     pub cursor_hint_drawn: String,
     pub cursor_hint_time: i32,
@@ -672,7 +677,7 @@ impl HudFacts {
             "drawn": self.drawn,
             "night_vision_icon_frames": self.night_vision_icon_frames,
             "unresolved_text": self.unresolved_text,
-            "cursor_hint": {"key": self.cursor_hint_text, "drawn": self.cursor_hint_drawn},
+            "cursor_hint": {"key": self.cursor_hint_text, "drawn": self.cursor_hint_drawn, "icon": self.cursor_hint_icon_drawn},
             "objective_marks": self.objective_marks,
             "radar_pings": self.radar_pings,
             "radar_marks": self.radar_marks,

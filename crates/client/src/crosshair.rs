@@ -71,6 +71,8 @@ impl Style {
 #[derive(Clone)]
 pub struct Reticle {
     pub weapon: Arc<WeaponDef>,
+    /// A mounted gun's crosshair: the centre picture alone, at a fixed opacity (`CG_DrawTurretCrossHair`).
+    pub turret: bool,
     /// The spread the next bullet would be fired with, degrees.
     pub spread_deg: f32,
     /// `aim_spread_scale`: 0 when steady and aimed, 255 when the spread is at its widest.
@@ -163,6 +165,9 @@ pub fn layout(r: &Reticle) -> (f32, Vec<Piece>) {
         center: center_size(r),
         ..Style::of(&r.weapon)
     };
+    if r.turret {
+        return turret_layout(&style, r.alpha_scale);
+    }
     layout_of(
         &style,
         r.spread_deg,
@@ -175,6 +180,9 @@ pub fn layout(r: &Reticle) -> (f32, Vec<Piece>) {
 
 /// The reticle's opacity before screen geometry is known (`CG_CalcCrosshairColor`).
 pub fn alpha(r: &Reticle) -> f32 {
+    if r.turret {
+        return turret_layout(&Style::of(&r.weapon), r.alpha_scale).0;
+    }
     alpha_of(r.spread_scale, r.ads, (r.alpha_scale, r.alpha_min))
 }
 
@@ -187,6 +195,21 @@ pub fn shown(alpha: Option<f32>) -> String {
 
 fn alpha_of(spread_scale: f32, ads: f32, (alpha_scale, alpha_min): (f32, f32)) -> f32 {
     ((1.0 - ads) * alpha_scale * (1.0 - spread_scale / 255.0)).max(alpha_min)
+}
+
+/// `CG_DrawTurretCrossHair` (KisakCOD `cgame/cg_draw_reticles.cpp`): no ticks, no spread and no least opacity.
+fn turret_layout(w: &Style, alpha: f32) -> (f32, Vec<Piece>) {
+    match w.center {
+        Some(c) if alpha >= 0.01 => (
+            alpha,
+            vec![Piece {
+                rect: [-c * 0.5, -c * 0.5, c, c],
+                degrees: 0.0,
+                tick: false,
+            }],
+        ),
+        _ => (0.0, Vec::new()),
+    }
 }
 
 fn layout_of(
@@ -302,6 +325,19 @@ mod tests {
             30f32.to_radians().tan(),
             (ALPHA, MIN_ALPHA),
         )
+    }
+
+    #[test]
+    fn a_mounted_guns_crosshair_is_its_centre_alone() {
+        let (alpha, pieces) = turret_layout(&STYLE, 1.0);
+        assert_eq!((alpha, pieces.len()), (1.0, 1));
+        assert!(!pieces[0].tick && pieces[0].rect == [-4.0, -4.0, 8.0, 8.0]);
+        let bare = Style {
+            center: None,
+            ..STYLE
+        };
+        assert_eq!(turret_layout(&bare, 1.0), (0.0, Vec::new()));
+        assert_eq!(turret_layout(&STYLE, 0.0), (0.0, Vec::new()));
     }
 
     fn top_gap(r: &(f32, Vec<Piece>)) -> f32 {

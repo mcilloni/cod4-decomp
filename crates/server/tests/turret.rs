@@ -177,6 +177,8 @@ fn a_player_behind_a_stock_turret_mounts_aims_fires_and_dismounts() {
     let model = g.ent(t).unwrap().model.clone();
     let mut pred = Predictor::default();
     pred.seat = Some(Seat {
+        entity: t,
+        weapon: stand,
         rig: g
             .content
             .skeleton(&model)
@@ -253,6 +255,12 @@ fn a_player_behind_a_stock_turret_mounts_aims_fires_and_dismounts() {
     assert!(
         (0..2).any(|i| (held[i] - mounted_at[i]).abs() > 1.0),
         "the gunner did not follow the swung gun"
+    );
+    // The eye is the seat itself, whatever the gunner's height over the floor (`G_GetPlayerViewOrigin`).
+    let eye = g.eye(n);
+    assert!(
+        (0..3).all(|i| (eye[i] - seat[i]).abs() < 0.01),
+        "the gunner looks from {eye:?}, not from the seat {seat:?}"
     );
     let reach: f32 = (0..2).map(|i| (held[i] - mounted_at[i]).powi(2)).sum();
     assert!(reach.sqrt() < 40.0, "the gunner walked off the turret");

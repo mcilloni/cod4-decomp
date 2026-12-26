@@ -13,7 +13,6 @@
 //! offsets, and only bullet weapons are fired (the stock turrets are all `saw_bipod_*`).
 
 use crate::bullet::normalized;
-use crate::fire::view_origin;
 use crate::game::{Ent, Game, SpawnVars, spawn_var};
 use gsc::vm::Vm;
 use sim::Vec3;
@@ -355,7 +354,7 @@ impl Game {
             }
         }
         let angles = c.ps.viewangles;
-        let eye = view_origin(&c.ps, &self.pm_params.bob);
+        let eye = self.eye(n);
         if let Some(tu) = self.ent_mut(t).and_then(|e| e.turret.as_deref_mut()) {
             (tu.fire_time, tu.trigger_down) = (left, down);
         }

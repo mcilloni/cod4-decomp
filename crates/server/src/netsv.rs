@@ -1115,7 +1115,7 @@ impl NetSv {
             .ok()
             .filter(|t| *t != slot && c.session == Session::Spectator);
         let Some(target) = followed else {
-            let eye = view_origin(&c.ps, &game.pm_params.bob);
+            let eye = game.eye(slot);
             (snap.entities, snap.actors) = tell(game, world, slot, eye, &[], true);
             return Some(snap);
         };
@@ -1148,18 +1148,18 @@ impl NetSv {
                 snap.hud.sort_by_key(|h| h.id);
                 snap.hud.dedup_by_key(|h| h.id);
             } else {
-                let eye = view_origin(&c.ps, &game.pm_params.bob);
+                let eye = game.eye(slot);
                 snap.entities = tell(game, &f.entities, slot, eye, &keep, false).0;
                 return Some(snap);
             }
         } else if let Some(t) = game.client(target).filter(|t| t.connected()) {
-            let eye = view_origin(&t.ps, &game.pm_params.bob);
+            let eye = game.eye(target);
             (snap.entities, snap.actors) = tell(game, world, slot, eye, &keep, true);
             snap.ps = t.ps.clone();
             snap.inv = Box::new(t.inv.to_words());
             snap.objectives = game.visible_objectives(target);
         } else {
-            let eye = view_origin(&c.ps, &game.pm_params.bob);
+            let eye = game.eye(slot);
             (snap.entities, snap.actors) = tell(game, world, slot, eye, &keep, true);
             return Some(snap);
         }
@@ -1227,9 +1227,7 @@ fn compass_shows(game: &Game, viewer: u16, p: &EntityState) -> bool {
 /// What client `viewer` is sent at this moment: the entities it may see and the players beyond its sight the
 /// compass is told about.
 pub fn visible_to(game: &Game, viewer: u16) -> (Vec<EntityState>, Vec<EntityState>) {
-    let eye = game
-        .client(viewer)
-        .map_or([0.0; 3], |c| view_origin(&c.ps, &game.pm_params.bob));
+    let eye = game.eye(viewer);
     tell(game, &world_snapshot(game), viewer, eye, &[], true)
 }
 
@@ -1620,6 +1618,7 @@ pub fn world_snapshot(game: &Game) -> Vec<Sent> {
                 s.model = model as u16;
                 if let Some(t) = e.turret.as_deref() {
                     s.gun_angles = t.gun_angles;
+                    s.weapon = t.weapon;
                     // The gunner's own client places them on the gun, so it is told which gun that is.
                     if let Some(gunner) = t.gunner {
                         s.eflags |= eflags::TURRET;

@@ -483,6 +483,7 @@ const OPTION_DEFAULTS: &[(&str, &str)] = &[
     // cadence uneven.
     ("com_maxfps", "85"),
     ("cg_drawCrosshair", "1"),
+    ("cg_drawTurretCrosshair", "1"),
     ("r_aspectRatio", "auto"),
     ("r_gamma", "0.8"),
     ("r_ignorehwgamma", "0"),

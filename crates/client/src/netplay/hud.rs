@@ -227,9 +227,18 @@ impl NetPlay {
             } else {
                 ""
             };
+            h.cursor_hint_weapon_icon = None;
             (h.cursor_hint_text, h.cursor_hint_extra) =
                 if ps.cursor_hint > sim::weapon::pickup::WEAPON_HINT_OFFSET {
                     let w = u16::from(ps.cursor_hint - sim::weapon::pickup::WEAPON_HINT_OFFSET);
+                    let def = self.lib.content.weapon(self.weapons.name(w));
+                    // Empty for a weapon with no icon, whose hint does not draw (`CG_RegisterWeapon`).
+                    h.cursor_hint_weapon_icon = Some(
+                        def.and_then(|d| Some((d.hud_icon.as_ref()?.name.as_deref()?, d)))
+                            .map_or((String::new(), 0), |(n, d)| {
+                                (n.to_owned(), d.hud_icon_ratio)
+                            }),
+                    );
                     weapon_hint(
                         self.weapons.info(w),
                         inv.primary_count(&self.weapons),

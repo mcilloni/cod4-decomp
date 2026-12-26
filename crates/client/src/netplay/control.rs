@@ -53,6 +53,10 @@ fn player(st: &NetPlay) -> Value {
             .clip(&st.weapons, st.weapons.index("smoke_grenade_mp")),
         "weapon_time": ps.weapon_time,
         "ads": ps.weapon_pos_frac,
+        "gun_drawn": st.gun_drawn,
+        // Where the camera is this frame, and the seat it must be at on a turret.
+        "eye": st.last_view.map(|(at, _)| at.to_array()),
+        "turret_eye": st.hud_view.as_ref().and_then(|(ps, _)| st.seat_eye(ps)).map(|at| at.to_array()),
         "on_turret": ps.e_flags & sim::pm::ef::TURRET_ACTIVE != 0,
         // The same predicted frame that supplied the rendered reticle, not an older snapshot.
         "visual_weapon_state": st.hud_view.as_ref().map(|(ps, _)| ps.weapon_state),

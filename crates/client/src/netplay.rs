@@ -158,6 +158,8 @@ fn fixed_fov(ps: &PlayerState) -> Option<f32> {
 pub struct Switches {
     /// The weapon's crosshair is drawn.
     pub crosshair: bool,
+    /// A mounted gun's crosshair is drawn (`cg_drawTurretCrosshair`).
+    pub turret_crosshair: bool,
     /// Corpses fall as ragdolls rather than keeping the pose their death clip ends in.
     pub ragdoll: bool,
     /// Bullet holes, blood and scorches are drawn.
@@ -190,6 +192,7 @@ impl Default for Switches {
     fn default() -> Self {
         Self {
             crosshair: true,
+            turret_crosshair: true,
             ragdoll: true,
             marks: true,
             blood: true,
@@ -214,6 +217,7 @@ impl Switches {
         let cheats = c.bool("sv_cheats");
         Self {
             crosshair: on("cg_drawCrosshair"),
+            turret_crosshair: on("cg_drawTurretCrosshair"),
             ragdoll: on("ragdoll_enable"),
             marks: on("fx_marks"),
             blood: on("cg_blood"),
@@ -561,6 +565,8 @@ pub struct NetPlay {
     crosshair_client: u16,
     /// The state the HUD shows (predicted, or the followed player's) and the view yaw in degrees, from the last frame.
     hud_view: Option<(PlayerState, f32)>,
+    /// The view a mounted gun and the eye on it are swung by this frame.
+    seat_view: [f32; 3],
     /// The crosshair of the held weapon from the last frame; `None` when dead, watching another player or the weapon
     /// has no reticle. The HUD draws it; the field of view is the app's to fill in.
     reticle: Option<Reticle>,
@@ -621,7 +627,8 @@ pub struct NetPlay {
     draw_script_models: bool,
     /// `drawprops 0` leaves client-side dynamic props out for a same-camera visual comparison.
     draw_props: bool,
-    /// The server's `delta_angles` of the last snapshot: when it turns the player's view (a spawn, a teleport), the
+    /// The predicted `delta_angles` of the last frame: when they turn the player's view (a spawn, a teleport, the
+    /// edge of a turret's arc, the ladder's or prone's limit), the
     /// commands' angles turn with it.
     last_delta: Option<[f32; 3]>,
 }
@@ -713,6 +720,7 @@ impl NetPlay {
             scan: crate::hud::NameScan::default(),
             crosshair_client: 0,
             hud_view: None,
+            seat_view: [0.0; 3],
             reticle: None,
             crosshair_state_frames: [[0; 2]; 32],
             sound,
@@ -1444,14 +1452,6 @@ impl NetPlay {
         if let Some(fog) = self.net.ui_ref().map(|u| u.config(net::ui::cs::FOGVARS)) {
             self.fog.follow(fog, st);
         }
-        if let Some(snap) = self.net.latest() {
-            follow_server_turn(
-                &mut self.angles,
-                &mut self.last_delta,
-                snap.ps.delta_angles,
-                snap.follow.is_some(),
-            );
-        }
         // Autoplay replaces the player's input with a bot's.
         let auto_input;
         let input = if self.auto.is_some() {
@@ -1516,11 +1516,13 @@ impl NetPlay {
             self.fx.observe(&ps);
             let hit_view = self.fx.damage_kick(&ps, &gun);
             self.damage_hud = self.damage.hud(st, ps.viewangles[1]);
-            let eye = Vec3::new(
+            self.pred.seat = self.turret_seat(&snap);
+            self.seat_view = ps.viewangles;
+            let eye = self.seat_eye(&ps).unwrap_or(Vec3::new(
                 ps.origin[0],
                 ps.origin[1],
                 ps.origin[2] + ps.view_height_current,
-            );
+            ));
             self.last_eye = Some(eye);
             self.hud_view = Some((ps.clone(), ps.viewangles[1]));
             self.reticle = None;
@@ -1640,6 +1642,8 @@ impl NetPlay {
         laps.lap("predict");
         self.c.predictions += 1;
         let ps = p.ps;
+        follow_turn(&mut self.angles, &mut self.last_delta, ps.delta_angles);
+        self.angles = held_in_arc(self.angles, &ps);
         self.meleeing = ps.weapon_state == sim::pm::weapon_state::MELEE_INIT;
         let events = p.events;
         for (ev, _) in &events {
@@ -1727,7 +1731,12 @@ impl NetPlay {
         self.c.end = feet;
         // The logical eye is where shots start, sound is heard and the harness measures; the camera draws from the
         // render eye, which the stair smoothing, bob, lean and landing move.
-        let eye = Vec3::new(feet[0], feet[1], feet[2] + ps.view_height_current);
+        self.seat_view = [self.angles[0] + kick[0], self.angles[1] + kick[1], 0.0];
+        let eye = self.seat_eye(&ps).unwrap_or(Vec3::new(
+            feet[0],
+            feet[1],
+            feet[2] + ps.view_height_current,
+        ));
         // The scope's sway moves the view like the kick does, but only the kick goes to the server with the aim: the
         // server adds the same sway itself.
         let idle = if dead {
@@ -1790,7 +1799,9 @@ impl NetPlay {
             let clip_empty = index != 0 && p.inv.clip(&self.weapons, index) == 0;
             hands = self.view_model(dt, &ps, at, seen, clip_empty);
             render += self.hands_camera(&ps, &mut seen);
-            view_model = Some(crate::dof::view_model(&ps, ads_dof));
+            // On a turret there is no view model to keep in focus.
+            view_model = (ps.e_flags & sim::pm::ef::TURRET_ACTIVE == 0)
+                .then(|| crate::dof::view_model(&ps, ads_dof));
         }
         laps.lap("kick+camera+view_model");
         // The listener hears from the drawn eye (`SND_SetListener(.., refdef.vieworg, ..)`).
@@ -2215,6 +2226,9 @@ impl NetPlay {
 
     /// The crosshair of the weapon in `ps`: the spread the server would shoot with right now.
     fn reticle_of(&self, ps: &PlayerState) -> Option<Reticle> {
+        if ps.e_flags & sim::pm::ef::TURRET_ACTIVE != 0 {
+            return self.turret_reticle(ps);
+        }
         if !self.switches.crosshair
             || !crate::crosshair::allowed(ps, self.switches.draw_gun)
             || self.look.flashbanged(self.live_time)
@@ -2232,6 +2246,7 @@ impl NetPlay {
             .is_some_and(|d| d.crosshair_color_change != 0);
         Some(Reticle {
             weapon,
+            turret: false,
             spread_deg,
             spread_scale: ps.aim_spread_scale,
             ads: ps.weapon_pos_frac,
@@ -2240,6 +2255,28 @@ impl NetPlay {
             alpha_min: self.switches.crosshair_alpha_min,
             grenade_time_left: ps.grenade_time_left,
             color_change,
+            color: [1.0; 3],
+        })
+    }
+
+    /// The crosshair of the turret `ps` is mounted on (`CG_DrawTurretCrossHair`).
+    fn turret_reticle(&self, ps: &PlayerState) -> Option<Reticle> {
+        if !self.switches.turret_crosshair || self.look.flashbanged(self.live_time) {
+            return None;
+        }
+        let gun = self.pred.seat.as_ref()?.weapon;
+        let def = |w: u16| self.lib.content.weapon(self.weapons.name(w));
+        Some(Reticle {
+            weapon: def(gun)?.clone(),
+            turret: true,
+            spread_deg: 0.0,
+            spread_scale: 0.0,
+            ads: 0.0,
+            tan_half_fov_y: 0.0,
+            alpha_scale: self.switches.crosshair_alpha,
+            alpha_min: self.switches.crosshair_alpha_min,
+            grenade_time_left: 0,
+            color_change: def(ps.weapon as u16).is_some_and(|d| d.crosshair_color_change != 0),
             color: [1.0; 3],
         })
     }
@@ -2517,7 +2554,8 @@ impl NetPlay {
         if self.want_weapon == Some(snap.ps.weapon as u16) {
             self.want_weapon = None;
         }
-        let delta = snap.ps.delta_angles;
+        // The delta the look angles are measured from, so the commands go on from the last one.
+        let delta = self.last_delta.unwrap_or(snap.ps.delta_angles);
         let pack = |deg: f32, d: f32| (((deg - d) / ANGLE_UNIT).round() as i32) & 0xffff;
         let weapon = self
             .want_weapon
@@ -2664,6 +2702,12 @@ impl NetPlay {
         look: [f32; 3],
         clip_empty: bool,
     ) -> Vec<ModelInstance> {
+        if ps.e_flags & sim::pm::ef::TURRET_ACTIVE != 0 {
+            // A gunner holds the mounted gun only (`CG_AddViewWeapon`).
+            self.sight = None;
+            self.gun_drawn = false;
+            return Vec::new();
+        }
         let index = sim::pm::viewmodel_weapon(ps);
         let key = (index, ps.viewmodel_index);
         if self.vm.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -2750,6 +2794,23 @@ impl NetPlay {
         if self.gun_drawn { models } else { Vec::new() }
     }
 
+    /// Where a mounted player `ps` looks from: the `tag_player` of the turret in the seat, swung by their view
+    /// (`CG_CalcTurretViewValues`).
+    fn seat_eye(&self, ps: &PlayerState) -> Option<Vec3> {
+        if ps.e_flags & sim::pm::ef::TURRET_ACTIVE == 0 {
+            return None;
+        }
+        let eye = self.pred.seat.as_ref()?.eye(
+            self.seat_view,
+            ps.view_angle_clamp_base,
+            ps.view_angle_clamp_range,
+        );
+        if eye.is_none() {
+            logging::dedup!(WARN, "turret-seat", "the mounted turret has no tag_player");
+        }
+        eye.map(Vec3::from)
+    }
+
     /// The turret the own player is mounted on, as `snap` has it: the entity the server marked with the own client number
     /// and the mounted flag.
     fn turret_seat(&mut self, snap: &net::snapshot::Snapshot) -> Option<sim::skel::turret::Seat> {
@@ -2767,6 +2828,8 @@ impl NetPlay {
             })
             .ok()?;
         Some(sim::skel::turret::Seat {
+            entity: e.number,
+            weapon: e.weapon,
             rig: rest.rig().clone(),
             origin: e.origin,
             angles: e.angles,
@@ -2786,6 +2849,18 @@ impl NetPlay {
         let Some(ui) = self.net.ui() else {
             return Vec::new();
         };
+        // The gun under the player's own hands turns with the view of this frame, as the eye on it does, not with
+        // the interpolated snapshots (KisakCOD `cgame_mp/cg_ents_mp.cpp`: `playerUsing`).
+        let own_gun = self
+            .pred
+            .seat
+            .as_ref()
+            .zip(self.hud_view.as_ref())
+            .filter(|(_, (ps, _))| ps.e_flags & sim::pm::ef::TURRET_ACTIVE != 0)
+            .map(|(s, (ps, _))| {
+                let (base, range) = (ps.view_angle_clamp_base, ps.view_angle_clamp_range);
+                (s.entity, s.gun(self.seat_view, base, range))
+            });
         let mut out = Vec::new();
         let mut seen = 0;
         let mut drawn = 0;
@@ -2812,13 +2887,16 @@ impl NetPlay {
                     let attached = attach::attachments_of(ui, &self.lib.content, e, name);
                     let before = out.len();
                     let rest = self.lib.rest_pose(name, &attached);
+                    let gun = own_gun
+                        .filter(|(n, _)| *n == e.number)
+                        .map_or(e.gun_angles, |(_, gun)| gun);
                     if let Err(e) = &rest {
                         logging::dedup!(WARN, "script-pose", model = name, error = %e, "script model rest pose failed");
                     }
                     match rest {
                         // A turret's gun swings with its gunner's view.
-                        Ok(rest) if e.gun_angles != [0.0; 3] => {
-                            out.extend(rest.swung(e.gun_angles, origin, angles, e.part_bits));
+                        Ok(rest) if gun != [0.0; 3] => {
+                            out.extend(rest.swung(gun, origin, angles, e.part_bits));
                         }
                         Ok(rest) if !attached.is_empty() => {
                             out.extend(rest.instances(origin, angles, e.part_bits));
@@ -3830,23 +3908,33 @@ impl NetPlay {
     }
 }
 
-/// The server turning the player (a spawn, a script) moves the look angles with it: `angles` follow the change
-/// of `delta` since the last one seen. While watching another player (`following`) the delta is theirs, not a turn
-/// of this player's view; the turn is measured against the last delta that was the player's own.
-fn follow_server_turn(
-    angles: &mut [f32; 2],
-    last: &mut Option<[f32; 3]>,
-    delta: [f32; 3],
-    following: bool,
-) {
-    if following {
-        return;
-    }
+/// What turns the player other than their input (a spawn, a script, a limit of the view the movement holds them to)
+/// moves the look angles with it: `angles` follow the change of the predicted `delta` since the last one seen, so the
+/// view drawn is the predicted `viewangles` (`CG_CalcViewValues`) and stops at a limit instead of passing it until the
+/// server answers. While watching another player the delta is theirs and is not given here; the turn is measured
+/// against the last delta that was the player's own.
+fn follow_turn(angles: &mut [f32; 2], last: &mut Option<[f32; 3]>, delta: [f32; 3]) {
     if let Some(old) = last.replace(delta) {
         for i in 0..2 {
             angles[i] += (delta[i] - old[i] + 180.0).rem_euclid(360.0) - 180.0;
         }
     }
+}
+
+/// `angles` held in the arc of the turret `ps` is mounted on: the frames between two commands stop at its edge too.
+fn held_in_arc(angles: [f32; 2], ps: &PlayerState) -> [f32; 2] {
+    if ps.e_flags & sim::pm::ef::TURRET_ACTIVE == 0 {
+        return angles;
+    }
+    std::array::from_fn(|i| {
+        let range = ps.view_angle_clamp_range[i];
+        let off = sim::pm::math::angle_delta(angles[i], ps.view_angle_clamp_base[i]);
+        if range >= 180.0 {
+            angles[i]
+        } else {
+            angles[i] + off.clamp(-range, range) - off
+        }
+    })
 }
 
 /// The view angles `[pitch, yaw]` after one frame's turning. `CL_AdjustAngles` caps the key and gamepad turning and
@@ -3908,6 +3996,7 @@ mod tests {
                 "cg_drawCrosshair",
                 (|s: Switches| s.crosshair) as fn(Switches) -> bool,
             ),
+            ("cg_drawTurretCrosshair", |s| s.turret_crosshair),
             ("ragdoll_enable", |s| s.ragdoll),
             ("fx_marks", |s| s.marks),
         ] {
@@ -4008,13 +4097,32 @@ mod tests {
     #[test]
     fn a_watched_players_deltas_do_not_turn_the_watchers_view() {
         let (mut angles, mut last) = ([10.0, 90.0], None);
-        follow_server_turn(&mut angles, &mut last, [0.0, 90.0, 0.0], false);
-        // A killcam of someone facing elsewhere.
-        follow_server_turn(&mut angles, &mut last, [5.0, 200.0, 0.0], true);
+        follow_turn(&mut angles, &mut last, [0.0, 90.0, 0.0]);
         assert_eq!(angles, [10.0, 90.0]);
         // Respawned facing 30 degrees further round: the turn counts from the last delta of their own.
-        follow_server_turn(&mut angles, &mut last, [0.0, 120.0, 0.0], false);
+        follow_turn(&mut angles, &mut last, [0.0, 120.0, 0.0]);
         assert_eq!(angles, [10.0, 120.0]);
+    }
+
+    #[test]
+    fn a_gunners_view_stops_at_the_edge_of_the_arc() {
+        let mut ps = PlayerState {
+            view_angle_clamp_base: [0.0, 350.0],
+            view_angle_clamp_range: [15.0, 45.0],
+            ..PlayerState::default()
+        };
+        assert_eq!(
+            held_in_arc([80.0, 100.0], &ps),
+            [80.0, 100.0],
+            "not on a turret"
+        );
+        ps.e_flags = sim::pm::ef::TURRET_ACTIVE;
+        let near = |a: [f32; 2], b: [f32; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        assert!(near(held_in_arc([5.0, 20.0], &ps), [5.0, 20.0]));
+        // 350 + 45 is 35 round the circle; however the angle is wound, only the excess goes.
+        assert!(near(held_in_arc([20.0, 60.0], &ps), [15.0, 35.0]));
+        assert!(near(held_in_arc([-20.0, 420.0], &ps), [-15.0, 395.0]));
+        assert!(near(held_in_arc([0.0, -70.0], &ps), [0.0, -55.0]));
     }
 }
 

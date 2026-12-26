@@ -68,12 +68,33 @@ pub fn gunner_feet(world: &dyn Collide, eye: Vec3, view_height: f32, ignore: u16
 /// the arcs the view is held in.
 #[derive(Clone)]
 pub struct Seat {
+    /// The turret's entity number and its weapon.
+    pub entity: u16,
+    pub weapon: u16,
     pub rig: Arc<Rig>,
     pub origin: Vec3,
     pub angles: Vec3,
 }
 
 impl Seat {
+    /// The eye of the gunner looking along `view`: the swung gun's `tag_player`, whatever their stance and the floor
+    /// under them (`CG_CalcTurretViewValues`, `G_GetPlayerViewOrigin`). `base` and `range` as for [`Seat::feet`].
+    pub fn eye(&self, view: Vec3, base: [f32; 2], range: [f32; 2]) -> Option<Vec3> {
+        tag_point(
+            &self.rig,
+            self.gun(view, base, range),
+            "tag_player",
+            self.origin,
+            self.angles,
+        )
+    }
+
+    /// How far the gun is swung by a gunner looking along `view`.
+    pub fn gun(&self, view: Vec3, base: [f32; 2], range: [f32; 2]) -> [f32; 3] {
+        let (min, max) = arcs_of_clamp(base, range, self.angles);
+        gun_angles(view, self.angles, min, max)
+    }
+
     /// The feet of the gunner looking along `view`, the view held by `base` and `range` (the player state's
     /// `view_angle_clamp_base` and `_range`).
     pub fn feet(
@@ -85,9 +106,7 @@ impl Seat {
         view_height: f32,
         client: u16,
     ) -> Option<Vec3> {
-        let (min, max) = arcs_of_clamp(base, range, self.angles);
-        let gun = gun_angles(view, self.angles, min, max);
-        let eye = tag_point(&self.rig, gun, "tag_player", self.origin, self.angles)?;
+        let eye = self.eye(view, base, range)?;
         Some(gunner_feet(world, eye, view_height, client))
     }
 }

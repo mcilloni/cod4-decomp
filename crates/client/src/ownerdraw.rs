@@ -34,6 +34,7 @@ struct Cfg {
     breath_hint: bool,
     mantle_hint: bool,
     cursor_hints: i32,
+    weapon_hints_cod1: bool,
     fade_ammo: f32,
     fade_health: f32,
     fade_compass: f32,
@@ -65,6 +66,7 @@ impl Cfg {
             breath_hint: b("cg_drawBreathHint", true),
             mantle_hint: b("cg_drawMantleHint", true),
             cursor_hints: f("cg_cursorHints", 4.0) as i32,
+            weapon_hints_cod1: b("cg_weaponHintsCoD1Style", true),
             fade_ammo: f("hud_fade_ammodisplay", 0.0),
             fade_health: f("hud_fade_healthbar", 2.0),
             fade_compass: f("hud_fade_compass", 0.0),
@@ -972,8 +974,10 @@ fn mantle_hint(dc: &mut Dc, h: &mut HudFacts, key: &str) {
 fn cursor_hint(dc: &mut Dc, h: &mut HudFacts, key: &str, frag_key: &str) {
     const HINT_NOICON: u8 = 1;
     h.cursor_hint_drawn.clear();
+    h.cursor_hint_icon_drawn.clear();
     let mode = dc.cfg.cursor_hints;
-    if mode == 0 || h.cursor_hint == 0 {
+    let no_icon = |(icon, _): &(String, i32)| icon.is_empty();
+    if mode == 0 || h.cursor_hint == 0 || h.cursor_hint_weapon_icon.as_ref().is_some_and(no_icon) {
         return;
     }
     let Some(fade) = hudstate::fade_color(h.now, h.cursor_hint_time, 100, 100) else {
@@ -1005,14 +1009,18 @@ fn cursor_hint(dc: &mut Dc, h: &mut HudFacts, key: &str, frag_key: &str) {
     };
     let mut keys = std::collections::HashMap::new();
     keys.insert("+activate".to_owned(), key.to_owned());
-    let mut text = crate::hud::expand_keys(&crate::hud::localize(&dc.ui.assets, raw), &keys)
+    let text = crate::hud::expand_keys(&crate::hud::localize(&dc.ui.assets, raw), &keys)
         .replace("&&1", key);
-    if !h.cursor_hint_extra.is_empty() {
-        text = format!(
-            "{text} {}",
-            crate::hud::localize(&dc.ui.assets, &h.cursor_hint_extra)
-        );
-    }
+    // `cg_weaponHintsCoD1Style`: a weapon that has a name goes after the text, its icon under the line. A grenade to
+    // throw back is not named.
+    let under = dc.cfg.weapon_hints_cod1
+        && h.cursor_hint_weapon_icon.is_some()
+        && raw != "&PLATFORM_THROWBACKGRENADE";
+    let name = if under && !h.cursor_hint_extra.is_empty() {
+        crate::hud::localize(&dc.ui.assets, &h.cursor_hint_extra)
+    } else {
+        String::new()
+    };
     if crate::hud::is_unresolved_key(&text) {
         logging::dedup!(
             WARN,
@@ -1022,47 +1030,66 @@ fn cursor_hint(dc: &mut Dc, h: &mut HudFacts, key: &str, frag_key: &str) {
         );
         h.unresolved_text.insert(text.clone());
     }
-    h.cursor_hint_drawn.clone_from(&text);
+    h.cursor_hint_drawn = format!("{text} {name}").trim().to_owned();
     let r = dc.r;
     let len = dc.tw(&text);
-    let y = dc.text_h() * 0.5 + r.y;
+    let text_h = dc.text_h();
+    let y = text_h * 0.5 + r.y;
     if h.cursor_hint == HINT_NOICON {
         if !text.is_empty() {
             dc.text(r.x - (scale + len) * 0.5, y, color, &text);
         }
         return;
     }
-    let icon = match h.cursor_hint {
-        3 => "hint_health",
-        4 => "hint_friendly",
-        _ => "hint_usable",
+    let (icon, ratio) = match (&h.cursor_hint_weapon_icon, h.cursor_hint) {
+        (Some((icon, ratio)), _) => (icon.as_str(), *ratio),
+        (None, 3) => ("hint_health", 0),
+        (None, 4) => ("hint_friendly", 0),
+        (None, _) => ("hint_usable", 0),
     };
-    if text.is_empty() {
-        let half = scale * 0.5;
-        dc.pic(
-            icon,
-            Px {
-                x: r.x - (r.w + half) * 0.5,
-                y: r.y - half,
-                w: r.w + scale,
-                h: r.h + scale,
-            },
-            color,
-        );
-    } else {
-        let x = r.x - (r.w + scale + len) * 0.5;
+    let at = hint_icon_rect(r, ratio, scale, (len, text_h), !text.is_empty(), under);
+    if !text.is_empty() {
+        let x = if under {
+            r.x - (len + dc.tw(&name)) * 0.5
+        } else {
+            at.x - len
+        };
         dc.text(x, y, color, &text);
-        dc.pic(
-            icon,
-            Px {
-                x: x + len,
-                y: r.y - r.h * 0.5,
-                w: r.w + scale,
-                h: r.h + scale,
-            },
-            color,
-        );
+        if !name.is_empty() {
+            dc.text(x + len, y, color, &format!(" {name}"));
+        }
     }
+    dc.pic(icon, at, color);
+    h.cursor_hint_icon_drawn = icon.to_owned();
+}
+
+/// Where `CG_DrawCursorhint` (KisakCOD `cgame_mp/cg_newDraw_mp.cpp`) puts the hint's icon round the item's rect `r`:
+/// `under` the line of text, after it, or alone with no text. `ratio` is the weapon's `hudIconRatio`: both wide icons
+/// are twice the rect's width, a 4:1 one half its height. `text` is the line's width and height.
+fn hint_icon_rect(
+    r: Px,
+    ratio: i32,
+    scale: f32,
+    text: (f32, f32),
+    has_text: bool,
+    under: bool,
+) -> Px {
+    let (wide, tall, shift) = match ratio {
+        0 => (1.0, 1.0, 0.0),
+        1 => (2.0, 1.0, r.w * -0.5),
+        _ => (2.0, 0.5, r.w * -0.5),
+    };
+    let (w, h) = (r.w * wide + scale, r.h * tall + scale);
+    let beside = r.y - r.h * 0.5 * tall;
+    let (x, y) = if !has_text {
+        let half = scale * 0.5;
+        (r.x - (r.w + half + shift) * 0.5, r.y - half * tall)
+    } else if under {
+        (r.x - w * 0.5, beside + text.1 * 1.5)
+    } else {
+        (r.x - (w + text.0) * 0.5 + text.0, beside)
+    };
+    Px { x, y, w, h }
 }
 
 /// `CG_DrawPlayerActionSlotDpad`: the d-pad's backdrop, shown while any slot has something to use.
@@ -1721,6 +1748,25 @@ mod tests {
         let half = sprint_color(50, 100, false);
         assert!((half[0] - 0.75).abs() < 1e-6 && (half[1] - 0.65).abs() < 1e-6);
         assert_eq!(sprint_color(0, 100, true), [0.8, 0.8, 0.8]);
+    }
+
+    #[test]
+    fn a_weapon_hints_icon_is_centred_under_the_text_and_a_wide_one_is_twice_as_wide() {
+        let r = Px {
+            x: 100.0,
+            y: 50.0,
+            w: 40.0,
+            h: 40.0,
+        };
+        let at = |ratio, has_text, under| {
+            let p = hint_icon_rect(r, ratio, 0.0, (60.0, 10.0), has_text, under);
+            [p.x, p.y, p.w, p.h]
+        };
+        assert_eq!(at(0, true, true), [80.0, 45.0, 40.0, 40.0]);
+        assert_eq!(at(1, true, true), [60.0, 45.0, 80.0, 40.0]);
+        assert_eq!(at(2, true, true), [60.0, 55.0, 80.0, 20.0]);
+        // A use trigger's hand follows its text on the line.
+        assert_eq!(at(0, true, false), [110.0, 30.0, 40.0, 40.0]);
     }
 
     #[test]

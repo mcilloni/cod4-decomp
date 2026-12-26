@@ -77,7 +77,7 @@ pub struct EntityState {
     pub velocity: [f32; 3],
     /// Model precache index (0 = none).
     pub model: u16,
-    /// Held weapon index of a player, weapon of a missile.
+    /// Held weapon index of a player, weapon of a missile or a turret.
     pub weapon: u16,
     /// Player or corpse: the client number. Missile: the owner.
     pub client: u16,

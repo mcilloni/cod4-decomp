@@ -36,6 +36,16 @@ pub fn view_origin(ps: &PlayerState, bob: &sim::pm::bob::Bob) -> Vec3 {
 }
 
 impl Game {
+    /// `G_GetPlayerViewOrigin`: where client `n` looks from. A gunner's eye is the swung turret's `tag_player`.
+    pub fn eye(&self, n: u16) -> Vec3 {
+        let Some(c) = self.client(n) else {
+            return [0.0; 3];
+        };
+        c.turret
+            .and_then(|t| self.swung_point(t, "tag_player"))
+            .unwrap_or_else(|| view_origin(&c.ps, &self.pm_params.bob))
+    }
+
     /// Acts on the events one command's `PM_Weapon` raised.
     pub fn weapon_events(&mut self, vm: &mut Vm, n: u16, out: &WeaponOut) {
         for ev in out.events() {
