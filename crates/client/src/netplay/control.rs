@@ -53,6 +53,7 @@ fn player(st: &NetPlay) -> Value {
             .clip(&st.weapons, st.weapons.index("smoke_grenade_mp")),
         "weapon_time": ps.weapon_time,
         "ads": ps.weapon_pos_frac,
+        "on_turret": ps.e_flags & sim::pm::ef::TURRET_ACTIVE != 0,
         // The same predicted frame that supplied the rendered reticle, not an older snapshot.
         "visual_weapon_state": st.hud_view.as_ref().map(|(ps, _)| ps.weapon_state),
         "crosshair_alpha": st.reticle.as_ref().map_or(0.0, crate::crosshair::alpha),

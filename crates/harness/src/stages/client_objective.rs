@@ -47,7 +47,7 @@ fn lifted_triggers(c: &mut Driven) -> Result<usize, String> {
 }
 
 /// Waits up to `limit` for the server's variable `name` to read `want`.
-fn server_cvar_until(
+pub(super) fn server_cvar_until(
     c: &mut Driven,
     name: &str,
     want: &str,

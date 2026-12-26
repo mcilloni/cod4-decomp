@@ -3394,6 +3394,7 @@ name = "server"
 version = "0.0.0"
 dependencies = [
  "assets",
+ "devctrl",
  "gsc",
  "install",
  "libc",

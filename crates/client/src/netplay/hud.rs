@@ -222,33 +222,23 @@ impl NetPlay {
         if ps.cursor_hint != 0 {
             h.cursor_hint = ps.cursor_hint;
             h.cursor_hint_time = now;
-            h.cursor_hint_extra.clear();
-            h.cursor_hint_text = if ps.cursor_hint > sim::weapon::pickup::WEAPON_HINT_OFFSET {
-                // A weapon on the floor or a live grenade (`CG_GetWeaponUseString`).
-                let w = u16::from(ps.cursor_hint - sim::weapon::pickup::WEAPON_HINT_OFFSET);
-                let info = self.weapons.info(w);
-                let key = if info.inventory_type != sim::weapon::InventoryType::Primary {
-                    if info.offhand_class == OffhandClass::Frag {
-                        "&PLATFORM_THROWBACKGRENADE"
-                    } else {
-                        h.cursor_hint_extra = self.weapon_display_name(w);
-                        "&PLATFORM_PICKUPNEWWEAPON"
-                    }
-                } else {
-                    h.cursor_hint_extra = self.weapon_display_name(w);
-                    if inv.primary_count(&self.weapons) >= 2 {
-                        "&PLATFORM_SWAPWEAPONS"
-                    } else {
-                        "&PLATFORM_PICKUPNEWWEAPON"
-                    }
-                };
-                key.to_owned()
-            } else if ps.cursor_hint_string >= 0 {
+            let served = if ps.cursor_hint_string >= 0 {
                 ui.config(cs::USE_TRIG_STRINGS + ps.cursor_hint_string as u16)
-                    .to_owned()
             } else {
-                String::new()
+                ""
             };
+            (h.cursor_hint_text, h.cursor_hint_extra) =
+                if ps.cursor_hint > sim::weapon::pickup::WEAPON_HINT_OFFSET {
+                    let w = u16::from(ps.cursor_hint - sim::weapon::pickup::WEAPON_HINT_OFFSET);
+                    weapon_hint(
+                        self.weapons.info(w),
+                        inv.primary_count(&self.weapons),
+                        served,
+                        self.weapon_display_name(w),
+                    )
+                } else {
+                    (served.to_owned(), String::new())
+                };
         }
         for (i, slot) in h.slots.iter_mut().enumerate() {
             let (kind, param) = (ps.action_slot_type[i], ps.action_slot_param[i]);
@@ -567,9 +557,67 @@ impl NetPlay {
     }
 }
 
+/// The text of a weapon's cursor hint and the weapon name drawn after it (KisakCOD `cgame_mp/cg_newDraw_mp.cpp`,
+/// `CG_DrawCursorhint` and `CG_GetWeaponUseString`). A mounted gun shows the use or drop hint the server names
+/// (`served`), and only its icon without one; any other weapon is one on the floor or a live grenade.
+fn weapon_hint(
+    info: &WeaponInfo,
+    primaries: usize,
+    served: &str,
+    name: String,
+) -> (String, String) {
+    if info.weap_class == WeaponClass::Turret {
+        let name = if served.is_empty() {
+            String::new()
+        } else {
+            name
+        };
+        return (served.to_owned(), name);
+    }
+    let primary = info.inventory_type == sim::weapon::InventoryType::Primary;
+    if !primary && info.offhand_class == OffhandClass::Frag {
+        return ("&PLATFORM_THROWBACKGRENADE".to_owned(), String::new());
+    }
+    let key = if primary && primaries >= 2 {
+        "&PLATFORM_SWAPWEAPONS"
+    } else {
+        "&PLATFORM_PICKUPNEWWEAPON"
+    };
+    (key.to_owned(), name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mounted_gun_shows_the_servers_hint_and_not_a_weapon_swap() {
+        let hint = |info: &WeaponInfo, primaries, served| {
+            weapon_hint(info, primaries, served, "&GUN".to_owned())
+        };
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let turret = WeaponInfo {
+            weap_class: WeaponClass::Turret,
+            ..Default::default()
+        };
+        for primaries in [1, 2] {
+            assert_eq!(hint(&turret, primaries, "USE_IT"), pair("USE_IT", "&GUN"));
+        }
+        assert_eq!(hint(&turret, 2, ""), pair("", ""));
+        // A weapon on the floor still swaps or is picked up, and a live frag is thrown back.
+        let rifle = WeaponInfo::default();
+        assert_eq!(hint(&rifle, 2, ""), pair("&PLATFORM_SWAPWEAPONS", "&GUN"));
+        assert_eq!(
+            hint(&rifle, 1, ""),
+            pair("&PLATFORM_PICKUPNEWWEAPON", "&GUN")
+        );
+        let frag = WeaponInfo {
+            inventory_type: sim::weapon::InventoryType::Offhand,
+            offhand_class: OffhandClass::Frag,
+            ..Default::default()
+        };
+        assert_eq!(hint(&frag, 2, ""), pair("&PLATFORM_THROWBACKGRENADE", ""));
+    }
 
     #[test]
     fn a_vehicle_is_the_enemys_by_team_or_in_free_for_all_by_owner() {

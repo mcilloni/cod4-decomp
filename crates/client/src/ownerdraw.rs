@@ -971,6 +971,7 @@ fn mantle_hint(dc: &mut Dc, h: &mut HudFacts, key: &str) {
 /// names a use trigger and 100 ms after.
 fn cursor_hint(dc: &mut Dc, h: &mut HudFacts, key: &str, frag_key: &str) {
     const HINT_NOICON: u8 = 1;
+    h.cursor_hint_drawn.clear();
     let mode = dc.cfg.cursor_hints;
     if mode == 0 || h.cursor_hint == 0 {
         return;
@@ -1021,6 +1022,7 @@ fn cursor_hint(dc: &mut Dc, h: &mut HudFacts, key: &str, frag_key: &str) {
         );
         h.unresolved_text.insert(text.clone());
     }
+    h.cursor_hint_drawn.clone_from(&text);
     let r = dc.r;
     let len = dc.tw(&text);
     let y = dc.text_h() * 0.5 + r.y;

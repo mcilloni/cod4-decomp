@@ -34,6 +34,7 @@ pub mod client_objective;
 pub mod client_sd_rounds;
 pub mod client_session;
 pub mod client_smoke;
+pub mod client_turret;
 pub mod client_ui;
 pub mod client_viewmodel;
 pub mod control_channel;

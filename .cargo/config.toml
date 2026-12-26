@@ -2,3 +2,30 @@
 # statically so no Visual C++ redistributable is needed.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-msvc]
+linker = "/usr/bin/lld-link"
+rustflags = [
+    "-C", "linker-flavor=msvc",
+    "-C", "link-arg=/winsysroot:/home/marco/.msvc",
+]
+
+[target.i686-pc-windows-msvc]
+linker = "/usr/bin/lld-link"
+rustflags = [
+    "-C", "linker-flavor=msvc",
+    "-C", "link-arg=/winsysroot:/home/marco/.msvc",
+]
+
+[env]
+CC_x86_64_pc_windows_msvc = "/usr/bin/clang-cl"
+CC_i686_pc_windows_msvc = "/usr/bin/clang-cl"
+CXX_x86_64_pc_windows_msvc = "/usr/bin/clang-cl"
+CXX_i686_pc_windows_msvc = "/usr/bin/clang-cl"
+AR_x86_64_pc_windows_msvc = "/usr/bin/llvm-lib"
+AR_i686_pc_windows_msvc = "/usr/bin/llvm-lib"
+
+CFLAGS_x86_64_pc_windows_msvc = "--target=x86_64-pc-windows-msvc /winsysroot /home/marco/.msvc"
+CFLAGS_i686_pc_windows_msvc = "--target=i686-pc-windows-msvc /winsysroot /home/marco/.msvc"
+CXXFLAGS_x86_64_pc_windows_msvc = "--target=x86_64-pc-windows-msvc /winsysroot /home/marco/.msvc"
+CXXFLAGS_i686_pc_windows_msvc = "--target=i686-pc-windows-msvc /winsysroot /home/marco/.msvc"

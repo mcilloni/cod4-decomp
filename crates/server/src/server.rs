@@ -1881,6 +1881,7 @@ impl Server {
                     "number": n,
                     "classname": &*e.classname,
                     "origin": e.origin,
+                    "angles": e.angles,
                     "health": e.health,
                     "hidden": e.hidden,
                 }));

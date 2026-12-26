@@ -314,6 +314,14 @@ pub static STAGES: &[StageDef] = &[
         kind: Kind::Builtin(crate::stages::client_objective::run),
     },
     StageDef {
+        name: "client-turret",
+        description: "the real client on mp_backlot with two primaries: behind a stock turret and mounted on it the HUD draws the gun's own use and drop hints, not a weapon swap or pickup; holding +activate mounts it and using again lets go",
+        needs_install: false,
+        timeout: Duration::from_secs(6 * MINUTES),
+        default: true,
+        kind: Kind::Builtin(crate::stages::client_turret::run),
+    },
+    StageDef {
         name: "headless-hardpoint",
         description: "headless server, bots earn a killstreak hardpoint into action slot 4 and call it in",
         needs_install: false,
